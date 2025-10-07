@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
-import { Play, Pause, Clock, User, Tag } from "lucide-react"
+import { Play, Pause, Clock, User, Tag, Filter, Calendar } from "lucide-react"
 
 interface Streamer {
   id: string
@@ -37,16 +37,75 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
   const [currentMediaIndex, setCurrentMediaIndex] = useState(0)
   const [isMuted, setIsMuted] = useState(false)
   const [volume, setVolume] = useState(0.5)
+  const [previousVolume, setPreviousVolume] = useState(0.5)
   const [videoEnded, setVideoEnded] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [isPopupOpen, setIsPopupOpen] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [wasPlayingBeforePopup, setWasPlayingBeforePopup] = useState(false)
+  const [filterByToday, setFilterByToday] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const popupRef = useRef<HTMLDivElement>(null)
+  
+  // Helper function to check if a schedule includes today
+  const isStreamingToday = (schedule: string): boolean => {
+    const today = new Date().toLocaleDateString('en-US', { weekday: 'long' })
+    const scheduleLower = schedule.toLowerCase()
+    const todayLower = today.toLowerCase()
+    
+    // Check for specific day
+    if (scheduleLower.includes(todayLower)) {
+      return true
+    }
+    
+    // Check for day ranges like "Monday-Friday"
+    const dayOrder = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+    const todayIndex = dayOrder.indexOf(todayLower)
+    
+    // Match patterns like "Monday-Friday" or "Mon-Fri"
+    const rangeMatch = scheduleLower.match(/(monday|mon|tuesday|tue|wednesday|wed|thursday|thu|friday|fri|saturday|sat|sunday|sun)\s*-\s*(monday|mon|tuesday|tue|wednesday|wed|thursday|thu|friday|fri|saturday|sat|sunday|sun)/i)
+    
+    if (rangeMatch) {
+      const startDay = rangeMatch[1].substring(0, 3).toLowerCase()
+      const endDay = rangeMatch[2].substring(0, 3).toLowerCase()
+      
+      const startIndex = dayOrder.findIndex(d => d.startsWith(startDay))
+      const endIndex = dayOrder.findIndex(d => d.startsWith(endDay))
+      
+      if (startIndex !== -1 && endIndex !== -1) {
+        // Handle wrap-around (e.g., Friday-Monday)
+        if (startIndex <= endIndex) {
+          return todayIndex >= startIndex && todayIndex <= endIndex
+        } else {
+          return todayIndex >= startIndex || todayIndex <= endIndex
+        }
+      }
+    }
+    
+    // Check for "daily" or "every day"
+    if (scheduleLower.includes('daily') || scheduleLower.includes('every day') || scheduleLower.includes('everyday')) {
+      return true
+    }
+    
+    return false
+  }
+  
+  // Filter streamers based on current filter setting
+  const filteredStreamers = filterByToday 
+    ? streamers.filter(streamer => isStreamingToday(streamer.schedule))
+    : streamers
+  
+  // Get current day name for display
+  const currentDay = new Date().toLocaleDateString('en-US', { weekday: 'long' })
 
-  const currentStreamer = streamers[currentStreamerIndex]
+  // Reset to first streamer when filter changes
+  useEffect(() => {
+    setCurrentStreamerIndex(0)
+    setCurrentMediaIndex(0)
+  }, [filterByToday])
+
+  const currentStreamer = filteredStreamers[currentStreamerIndex]
   const currentMedia = currentStreamer?.mediaItems[currentMediaIndex]
 
   // Debug logging
@@ -56,20 +115,22 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
     currentStreamer: currentStreamer?.name,
     currentMedia: currentMedia?.title,
     totalStreamers: streamers.length,
+    filteredStreamers: filteredStreamers.length,
+    filterByToday,
     currentStreamerMediaCount: currentStreamer?.mediaItems.length
   })
 
 
   // Create a function to advance to next media that uses current state
   const advanceToNextMedia = () => {
-    if (streamers.length === 0) return
+    if (filteredStreamers.length === 0) return
 
     console.log('Advancing media. Current:', currentStreamerIndex, currentMediaIndex)
     console.log('Current streamer media count:', currentStreamer?.mediaItems.length)
 
     setCurrentMediaIndex(prevMediaIndex => {
       setCurrentStreamerIndex(prevStreamerIndex => {
-        const currentStreamer = streamers[prevStreamerIndex]
+        const currentStreamer = filteredStreamers[prevStreamerIndex]
         
         // If current streamer has more media, go to next media
         if (prevMediaIndex < currentStreamer.mediaItems.length - 1) {
@@ -78,12 +139,12 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
         } else {
           // Move to next streamer, first media
           console.log('Moving to next streamer')
-          return (prevStreamerIndex + 1) % streamers.length
+          return (prevStreamerIndex + 1) % filteredStreamers.length
         }
       })
       
       // If we're moving to next streamer, reset to first media
-      const currentStreamer = streamers[currentStreamerIndex]
+      const currentStreamer = filteredStreamers[currentStreamerIndex]
       if (prevMediaIndex >= currentStreamer.mediaItems.length - 1) {
         console.log('Resetting to first media of next streamer')
         return 0 // Reset to first media of next streamer
@@ -95,17 +156,24 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
   }
 
   useEffect(() => {
-    if (!isPlaying || streamers.length === 0) return
+    if (!isPlaying || filteredStreamers.length === 0) return
 
+    // Only use auto-advance timer for images/gifs, not videos
+    // Videos will advance automatically when they end via the 'ended' event
+    const isVideo = currentMedia?.type === 'video' || currentMedia?.type === 'clip'
+    
+    if (isVideo) {
+      // For videos, don't use the timer - let the video end event handle advancement
+      return
+    }
+
+    // For images/gifs, advance after 15 seconds
     const interval = setInterval(() => {
-      // Only advance if video hasn't ended naturally
-      if (!videoEnded) {
-        advanceToNextMedia()
-      }
-    }, 15000) // Change media every 15 seconds (fallback timer)
+      advanceToNextMedia()
+    }, 15000)
 
     return () => clearInterval(interval)
-  }, [isPlaying, streamers.length, videoEnded])
+  }, [isPlaying, filteredStreamers.length, currentMedia?.type])
 
 
   // Sync video volume and mute state
@@ -284,8 +352,38 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
 
   return (
     <div className="relative">
-      {/* Popup Button */}
-      <div className="mb-4 flex justify-center">
+      {/* Filter and Popup Controls */}
+      <div className="mb-4 flex justify-between items-center gap-4">
+        {/* Day Filter Toggle */}
+        <div className="flex items-center gap-2 bg-white rounded-lg shadow-sm p-2">
+          <Filter className="h-4 w-4 text-gray-600" />
+          <span className="text-sm font-medium text-gray-700">Show:</span>
+          <div className="flex gap-1">
+            <button
+              onClick={() => setFilterByToday(false)}
+              className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                !filterByToday
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
+            >
+              All Streamers ({streamers.length})
+            </button>
+            <button
+              onClick={() => setFilterByToday(true)}
+              className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors flex items-center gap-1 ${
+                filterByToday
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              {currentDay} ({filteredStreamers.length})
+            </button>
+          </div>
+        </div>
+        
+        {/* Popup Button */}
         <button
           onClick={openPopup}
           className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium flex items-center space-x-2"
@@ -296,6 +394,18 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
           <span>Open TV Guide Player</span>
         </button>
       </div>
+      
+      {/* No streamers for today message */}
+      {filterByToday && filteredStreamers.length === 0 && (
+        <div className="mb-4 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+          <div className="flex items-center gap-2 text-yellow-800">
+            <Calendar className="h-5 w-5" />
+            <p className="text-sm font-medium">
+              No streamers scheduled for {currentDay}. Showing all streamers instead.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Unified TV Guide Box */}
       <div className={`relative bg-gray-800 p-8 rounded-3xl shadow-2xl max-w-6xl mx-auto transition-all duration-300 ${
@@ -320,9 +430,23 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
               <span className="text-xs">Audio:</span>
               <button
                 onClick={() => {
-                  setIsMuted(!isMuted)
-                  if (videoRef.current) {
-                    videoRef.current.muted = !isMuted
+                  if (isMuted) {
+                    // Unmute: restore previous volume
+                    setVolume(previousVolume)
+                    setIsMuted(false)
+                    if (videoRef.current) {
+                      videoRef.current.volume = previousVolume
+                      videoRef.current.muted = false
+                    }
+                  } else {
+                    // Mute: save current volume and set to 0
+                    setPreviousVolume(volume)
+                    setVolume(0)
+                    setIsMuted(true)
+                    if (videoRef.current) {
+                      videoRef.current.volume = 0
+                      videoRef.current.muted = true
+                    }
                   }
                 }}
                 className="px-2 py-1 bg-gray-700 text-white text-xs rounded hover:bg-gray-600 transition-colors"
@@ -383,11 +507,9 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
                   className="w-full h-full object-contain bg-black"
               poster={currentMedia.thumbnail}
               autoPlay
-                  loop
                   controls
                   preload="metadata"
                   muted={isMuted}
-                  volume={volume}
                 />
               )
             ) : (
@@ -485,9 +607,9 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
       </div>
 
       {/* Streamer Navigation */}
-      {streamers.length > 1 && (
+      {filteredStreamers.length > 1 && (
               <div className="absolute top-3 right-3 flex space-x-1">
-          {streamers.map((_, index) => (
+          {filteredStreamers.map((_, index) => (
             <button
               key={index}
               onClick={() => setCurrentStreamerIndex(index)}
@@ -514,7 +636,7 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
             <div className="max-h-64 overflow-hidden relative">
               <div className="space-y-1 p-2 scroll-container">
                 {/* First set of streamers */}
-                {streamers.map((streamer, index) => {
+                {filteredStreamers.map((streamer, index) => {
                   const isCurrentStreamer = index === currentStreamerIndex
                   
                   return (
@@ -550,7 +672,7 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
                 })}
                 
                 {/* Duplicate set for seamless loop */}
-                {streamers.map((streamer, index) => {
+                {filteredStreamers.map((streamer, index) => {
                   const isCurrentStreamer = index === currentStreamerIndex
                   
                   return (
@@ -622,9 +744,23 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
                     <span className="text-xs">Audio:</span>
                     <button
                       onClick={() => {
-                        setIsMuted(!isMuted)
-                        if (videoRef.current) {
-                          videoRef.current.muted = !isMuted
+                        if (isMuted) {
+                          // Unmute: restore previous volume
+                          setVolume(previousVolume)
+                          setIsMuted(false)
+                          if (videoRef.current) {
+                            videoRef.current.volume = previousVolume
+                            videoRef.current.muted = false
+                          }
+                        } else {
+                          // Mute: save current volume and set to 0
+                          setPreviousVolume(volume)
+                          setVolume(0)
+                          setIsMuted(true)
+                          if (videoRef.current) {
+                            videoRef.current.volume = 0
+                            videoRef.current.muted = true
+                          }
                         }
                       }}
                       className="px-2 py-1 bg-gray-700 text-white text-xs rounded hover:bg-gray-600 transition-colors"
@@ -713,11 +849,9 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
                       className="w-full h-full object-contain bg-black"
                       poster={currentMedia.thumbnail}
                       autoPlay
-                      loop
                       controls
                       preload="metadata"
                       muted={isMuted}
-                      volume={volume}
                     />
                   )
                 ) : (
@@ -799,7 +933,7 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
                 <div className="overflow-hidden relative" style={{ height: 'calc(100% - 60px)' }}>
                   <div className="space-y-1 p-2 scroll-container h-full">
                     {/* First set of streamers */}
-                    {streamers.map((streamer, index) => {
+                    {filteredStreamers.map((streamer, index) => {
                       const isCurrentStreamer = index === currentStreamerIndex
                       
                       return (
@@ -835,7 +969,7 @@ export default function StreamingSchedule({ streamers }: StreamingScheduleProps)
                     })}
                     
                     {/* Duplicate set for seamless loop */}
-                    {streamers.map((streamer, index) => {
+                    {filteredStreamers.map((streamer, index) => {
                       const isCurrentStreamer = index === currentStreamerIndex
                       
                       return (

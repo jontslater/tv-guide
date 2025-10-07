@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { X, Plus, Upload, Video, Image, FileText } from "lucide-react"
 
 interface ScheduleDay {
@@ -30,9 +30,11 @@ interface AddStreamerModalProps {
   isOpen: boolean
   onClose: () => void
   onSuccess: (newStreamer?: any) => void
+  editStreamer?: any | null
 }
 
-export default function AddStreamerModal({ isOpen, onClose, onSuccess }: AddStreamerModalProps) {
+export default function AddStreamerModal({ isOpen, onClose, onSuccess, editStreamer = null }: AddStreamerModalProps) {
+  const isEditMode = !!editStreamer
   const [streamerData, setStreamerData] = useState<StreamerData>({
     name: "",
     genre: "",
@@ -62,6 +64,28 @@ export default function AddStreamerModal({ isOpen, onClose, onSuccess }: AddStre
   const [step, setStep] = useState(1) // 1: Streamer info, 2: Media upload
   const [uploadMethod, setUploadMethod] = useState<"url" | "file">("url") // URL or file upload
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+
+  // Populate form when editing
+  useEffect(() => {
+    if (editStreamer) {
+      setStreamerData({
+        name: editStreamer.name,
+        genre: editStreamer.genre,
+        description: editStreamer.description || "",
+        timezone: "America/New_York", // Default, can be enhanced later
+        schedule: [
+          { day: "Monday", enabled: false, startTime: "19:00", endTime: "21:00" },
+          { day: "Tuesday", enabled: false, startTime: "19:00", endTime: "21:00" },
+          { day: "Wednesday", enabled: false, startTime: "19:00", endTime: "21:00" },
+          { day: "Thursday", enabled: false, startTime: "19:00", endTime: "21:00" },
+          { day: "Friday", enabled: false, startTime: "19:00", endTime: "21:00" },
+          { day: "Saturday", enabled: false, startTime: "19:00", endTime: "21:00" },
+          { day: "Sunday", enabled: false, startTime: "19:00", endTime: "21:00" }
+        ]
+      })
+      setStep(1) // Start at step 1 for editing
+    }
+  }, [editStreamer])
 
   // Timezone options
   const timezones = [
@@ -134,37 +158,72 @@ export default function AddStreamerModal({ isOpen, onClose, onSuccess }: AddStre
       // Convert schedule to display format for API
       const scheduleDisplay = formatScheduleForDisplay(streamerData.schedule, streamerData.timezone)
       
-      const response = await fetch("/api/streamers", {
-        method: "POST",
+      const url = "/api/streamers"
+      const method = isEditMode ? "PUT" : "POST"
+      const body = JSON.stringify({
+        ...(isEditMode ? { id: editStreamer.id } : {}),
+        name: streamerData.name,
+        genre: streamerData.genre,
+        description: streamerData.description,
+        timezone: streamerData.timezone,
+        schedule: scheduleDisplay
+      })
+      
+      const response = await fetch(url, {
+        method,
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          name: streamerData.name,
-          genre: streamerData.genre,
-          description: streamerData.description,
-          timezone: streamerData.timezone,
-          schedule: scheduleDisplay // Send formatted schedule string to API
-        }),
+        body,
       })
 
       if (response.ok) {
         const streamer = await response.json()
-        setStep(2)
-        // Store streamer ID for media upload
-        setMediaData(prev => ({ ...prev, streamerId: streamer.id }))
-        // Store the streamer data for later use
-        setStreamerData(prev => ({ ...prev, id: streamer.id }))
+        
+        if (isEditMode) {
+          // In edit mode, close immediately and refresh
+          onSuccess()
+          onClose()
+          resetForm()
+        } else {
+          // In create mode, continue to media upload
+          setStep(2)
+          setMediaData(prev => ({ ...prev, streamerId: streamer.id }))
+          setStreamerData(prev => ({ ...prev, id: streamer.id }))
+        }
       } else {
         const data = await response.json()
-        setError(data.error || "Failed to create streamer")
+        setError(data.error || `Failed to ${isEditMode ? 'update' : 'create'} streamer`)
       }
     } catch (error) {
-      console.error("Error creating streamer:", error)
-      setError("An error occurred while creating streamer")
+      console.error(`Error ${isEditMode ? 'updating' : 'creating'} streamer:`, error)
+      setError(`An error occurred while ${isEditMode ? 'updating' : 'creating'} streamer`)
     } finally {
       setIsLoading(false)
     }
+  }
+  
+  const resetForm = () => {
+    setStreamerData({ 
+      name: "", 
+      genre: "", 
+      schedule: [
+        { day: "Monday", enabled: false, startTime: "19:00", endTime: "21:00" },
+        { day: "Tuesday", enabled: false, startTime: "19:00", endTime: "21:00" },
+        { day: "Wednesday", enabled: false, startTime: "19:00", endTime: "21:00" },
+        { day: "Thursday", enabled: false, startTime: "19:00", endTime: "21:00" },
+        { day: "Friday", enabled: false, startTime: "19:00", endTime: "21:00" },
+        { day: "Saturday", enabled: false, startTime: "19:00", endTime: "21:00" },
+        { day: "Sunday", enabled: false, startTime: "19:00", endTime: "21:00" }
+      ],
+      timezone: "America/New_York",
+      description: "" 
+    })
+    setMediaData({ title: "", type: "video", url: "", thumbnail: "", duration: 0 })
+    setSelectedFile(null)
+    setUploadMethod("url")
+    setStep(1)
+    setError("")
   }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -200,11 +259,24 @@ export default function AddStreamerModal({ isOpen, onClose, onSuccess }: AddStre
     try {
       let mediaUrl = mediaData.url
       
-      // If file upload, we'll simulate upload (in real app, upload to cloud storage)
+      // If file upload, upload to server first
       if (uploadMethod === "file" && selectedFile) {
-        // For demo purposes, we'll use the object URL
-        // In production, you'd upload to AWS S3, Cloudinary, etc.
-        mediaUrl = URL.createObjectURL(selectedFile)
+        const formData = new FormData()
+        formData.append("file", selectedFile)
+        
+        const uploadResponse = await fetch("/api/upload", {
+          method: "POST",
+          body: formData,
+        })
+        
+        if (!uploadResponse.ok) {
+          setError("Failed to upload file")
+          setIsLoading(false)
+          return
+        }
+        
+        const uploadData = await uploadResponse.json()
+        mediaUrl = uploadData.url
       }
 
       const response = await fetch("/api/media", {
@@ -287,10 +359,16 @@ export default function AddStreamerModal({ isOpen, onClose, onSuccess }: AddStre
       <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-6 border-b">
           <h2 className="text-2xl font-bold text-gray-900">
-            {step === 1 ? "Add Streamer" : "Add Media Content"}
+            {isEditMode 
+              ? "Edit Streamer" 
+              : (step === 1 ? "Add Streamer" : "Add Media Content")
+            }
           </h2>
           <button
-            onClick={onClose}
+            onClick={() => {
+              onClose()
+              resetForm()
+            }}
             className="text-gray-400 hover:text-gray-600"
           >
             <X className="h-6 w-6" />
@@ -457,55 +535,45 @@ export default function AddStreamerModal({ isOpen, onClose, onSuccess }: AddStre
               </div>
 
               <div className="flex justify-between">
-                <button
-                  type="button"
-                  onClick={() => {
-                    // Create streamer without media
-                    const scheduleDisplay = formatScheduleForDisplay(streamerData.schedule, streamerData.timezone)
-                    const newStreamer = {
-                      id: Date.now().toString(),
-                      name: streamerData.name,
-                      genre: streamerData.genre,
-                      schedule: scheduleDisplay,
-                      description: streamerData.description,
-                      createdAt: new Date().toISOString(),
-                      updatedAt: new Date().toISOString(),
-                      userId: "mock-user",
-                      mediaItems: [],
-                      user: {
-                        name: "Mock User",
-                        email: "mock@example.com"
+                {!isEditMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      // Create streamer without media
+                      const scheduleDisplay = formatScheduleForDisplay(streamerData.schedule, streamerData.timezone)
+                      const newStreamer = {
+                        id: Date.now().toString(),
+                        name: streamerData.name,
+                        genre: streamerData.genre,
+                        schedule: scheduleDisplay,
+                        description: streamerData.description,
+                        createdAt: new Date().toISOString(),
+                        updatedAt: new Date().toISOString(),
+                        userId: "mock-user",
+                        mediaItems: [],
+                        user: {
+                          name: "Mock User",
+                          email: "mock@example.com"
+                        }
                       }
-                    }
-                    onSuccess(newStreamer)
-                    onClose()
-                    setStreamerData({ 
-                      name: "", 
-                      genre: "", 
-                      schedule: [
-                        { day: "Monday", enabled: false, startTime: "19:00", endTime: "21:00" },
-                        { day: "Tuesday", enabled: false, startTime: "19:00", endTime: "21:00" },
-                        { day: "Wednesday", enabled: false, startTime: "19:00", endTime: "21:00" },
-                        { day: "Thursday", enabled: false, startTime: "19:00", endTime: "21:00" },
-                        { day: "Friday", enabled: false, startTime: "19:00", endTime: "21:00" },
-                        { day: "Saturday", enabled: false, startTime: "19:00", endTime: "21:00" },
-                        { day: "Sunday", enabled: false, startTime: "19:00", endTime: "21:00" }
-                      ],
-                      timezone: "America/New_York",
-                      description: "" 
-                    })
-                    setStep(1)
-                  }}
-                  className="px-6 py-3 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50"
-                >
-                  Skip Media
-                </button>
+                      onSuccess(newStreamer)
+                      onClose()
+                      resetForm()
+                    }}
+                    className="px-6 py-3 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50"
+                  >
+                    Skip Media
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={isLoading}
-                  className="bg-primary-600 text-white px-6 py-3 rounded-lg hover:bg-primary-700 focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="bg-primary-600 text-white px-6 py-3 rounded-lg hover:bg-primary-700 focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed ml-auto"
                 >
-                  {isLoading ? "Creating..." : "Next: Add Media"}
+                  {isLoading 
+                    ? (isEditMode ? "Updating..." : "Creating...") 
+                    : (isEditMode ? "Save Changes" : "Next: Add Media")
+                  }
                 </button>
               </div>
             </form>

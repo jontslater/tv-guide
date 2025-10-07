@@ -31,3 +31,6 @@ Thumbs.db
 # Database
 *.db
 *.sqlite
+
+# Uploaded files
+public/uploads/

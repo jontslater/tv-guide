@@ -69,3 +69,58 @@ export async function GET() {
     )
   }
 }
+
+export async function PUT(request: NextRequest) {
+  try {
+    const { id, title, type, url, thumbnail, duration } = await request.json()
+
+    if (!id || !title || !type || !url) {
+      return NextResponse.json(
+        { error: "Missing required fields" },
+        { status: 400 }
+      )
+    }
+
+    // Mock media item update for development
+    const updatedMediaItem = {
+      id,
+      title,
+      type,
+      url,
+      thumbnail,
+      duration,
+      updatedAt: new Date().toISOString(),
+    }
+
+    return NextResponse.json(updatedMediaItem)
+  } catch (error) {
+    console.error("Error updating media item:", error)
+    return NextResponse.json(
+      { error: "Failed to update media item" },
+      { status: 500 }
+    )
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const { searchParams } = new URL(request.url)
+    const id = searchParams.get('id')
+
+    if (!id) {
+      return NextResponse.json(
+        { error: "Media ID is required" },
+        { status: 400 }
+      )
+    }
+
+    // Mock deletion - in production, would delete from database
+    return NextResponse.json({ success: true, message: "Media deleted successfully" })
+  } catch (error) {
+    console.error("Error deleting media item:", error)
+    return NextResponse.json(
+      { error: "Failed to delete media item" },
+      { status: 500 }
+    )
+  }
+}
